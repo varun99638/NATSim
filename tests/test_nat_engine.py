@@ -1,3 +1,5 @@
+import pytest
+
 from src.nat_engine import NATEngine
 
 
@@ -12,7 +14,7 @@ def test_pat_translation():
     mapping = nat.pat_translate(
         private_ip="192.168.1.10",
         private_port=52341,
-        protocol="TCP"
+        protocol="TCP",
     )
 
     assert mapping.private_ip == "192.168.1.10"
@@ -35,13 +37,13 @@ def test_existing_pat_mapping_is_reused():
     first = nat.pat_translate(
         "192.168.1.10",
         52341,
-        "TCP"
+        "TCP",
     )
 
     second = nat.pat_translate(
         "192.168.1.10",
         52341,
-        "TCP"
+        "TCP",
     )
 
     assert first.public_port == second.public_port
@@ -60,13 +62,13 @@ def test_multiple_clients_get_different_ports():
     first = nat.pat_translate(
         "192.168.1.10",
         52341,
-        "TCP"
+        "TCP",
     )
 
     second = nat.pat_translate(
         "192.168.1.11",
         52341,
-        "TCP"
+        "TCP",
     )
 
     assert first.public_ip == second.public_ip
@@ -85,12 +87,12 @@ def test_inbound_lookup():
     mapping = nat.pat_translate(
         "192.168.1.10",
         52341,
-        "TCP"
+        "TCP",
     )
 
     result = nat.inbound_lookup(
         mapping.public_port,
-        "TCP"
+        "TCP",
     )
 
     assert result.private_ip == "192.168.1.10"
@@ -107,7 +109,7 @@ def test_static_nat():
 
     nat.add_static_mapping(
         "192.168.1.20",
-        "203.0.113.20"
+        "203.0.113.20",
     )
 
     mapping = nat.static_translate(
@@ -128,7 +130,7 @@ def test_dynamic_nat():
     nat = NATEngine(
         dynamic_pool=[
             "203.0.113.10",
-            "203.0.113.11"
+            "203.0.113.11",
         ]
     )
 
@@ -144,3 +146,121 @@ def test_dynamic_nat():
     assert second.public_ip == "203.0.113.11"
 
     assert first.public_ip != second.public_ip
+
+
+# ---------------------------------------------------------
+# PAT RESOURCE LIMIT TEST
+# ---------------------------------------------------------
+
+def test_pat_port_pool_exhaustion():
+
+    nat = NATEngine(
+        port_start=40000,
+        port_end=40002,
+        pat_port_limit=3,
+    )
+
+    nat.pat_translate(
+        "192.168.1.10",
+        50001,
+        "TCP",
+    )
+
+    nat.pat_translate(
+        "192.168.1.10",
+        50002,
+        "TCP",
+    )
+
+    nat.pat_translate(
+        "192.168.1.10",
+        50003,
+        "TCP",
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="PAT port pool exhausted",
+    ):
+
+        nat.pat_translate(
+            "192.168.1.10",
+            50004,
+            "TCP",
+        )
+
+
+# ---------------------------------------------------------
+# PAT REUSE DOES NOT CONSUME ANOTHER PORT
+# ---------------------------------------------------------
+
+def test_pat_mapping_reuse_does_not_exhaust_pool():
+
+    nat = NATEngine(
+        port_start=40000,
+        port_end=40001,
+        pat_port_limit=2,
+    )
+
+    first = nat.pat_translate(
+        "192.168.1.10",
+        50001,
+        "TCP",
+    )
+
+    second = nat.pat_translate(
+        "192.168.1.10",
+        50001,
+        "TCP",
+    )
+
+    assert first.public_port == second.public_port
+
+    usage = nat.get_pat_usage()
+
+    assert usage["active_mappings"] == 1
+    assert usage["capacity"] == 2
+    assert usage["available"] == 1
+
+
+# ---------------------------------------------------------
+# PAT MAPPING REMOVAL RELEASES CAPACITY
+# ---------------------------------------------------------
+
+def test_removing_pat_mapping_releases_capacity():
+
+    nat = NATEngine(
+        port_start=40000,
+        port_end=40001,
+        pat_port_limit=2,
+    )
+
+    nat.pat_translate(
+        "192.168.1.10",
+        50001,
+        "TCP",
+    )
+
+    nat.pat_translate(
+        "192.168.1.10",
+        50002,
+        "TCP",
+    )
+
+    usage = nat.get_pat_usage()
+
+    assert usage["active_mappings"] == 2
+    assert usage["available"] == 0
+
+    removed = nat.remove_pat_mapping(
+        "192.168.1.10",
+        50001,
+        "TCP",
+    )
+
+    assert removed is True
+
+    usage = nat.get_pat_usage()
+
+    assert usage["active_mappings"] == 1
+    assert usage["available"] == 1

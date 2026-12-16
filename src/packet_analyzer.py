@@ -78,7 +78,11 @@ class PacketAnalyzer:
         if status == "TRANSLATED":
             return "NAT translation successful"
 
+        # A dropped packet can still have completed NAT translation.
+        # Post-NAT faults retain the public endpoint in the packet record.
         if status in {"DROPPED", "FAILED"}:
+            if packet.get("public"):
+                return "NAT translation successful; packet dropped after translation"
             return "NAT translation failed"
 
         return "No translation information"
@@ -111,10 +115,28 @@ class PacketAnalyzer:
             )
 
         if status in {"DROPPED", "FAILED"}:
-            return (
-                f"{protocol} packet was not successfully "
-                "translated."
+            if packet.get("public"):
+                fault = packet.get("fault_type", "Network Failure")
+                reason = packet.get("drop_reason", "")
+                diagnostic = (
+                    f"{protocol} packet was successfully translated "
+                    f"using {packet.get('nat_type', 'NAT')}, but was "
+                    f"dropped afterward due to {fault}."
+                )
+                if reason:
+                    diagnostic += f" Reason: {reason}"
+                return diagnostic
+
+            fault = packet.get("fault_type", "")
+            reason = packet.get("drop_reason", "")
+            diagnostic = (
+                f"{protocol} packet was not successfully translated."
             )
+            if fault:
+                diagnostic += f" NAT/fault diagnosis: {fault}."
+            if reason:
+                diagnostic += f" Reason: {reason}"
+            return diagnostic
 
         return "Packet requires further inspection."
 

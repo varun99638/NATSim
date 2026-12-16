@@ -264,3 +264,60 @@ def test_removing_pat_mapping_releases_capacity():
 
     assert usage["active_mappings"] == 1
     assert usage["available"] == 1
+
+# ---------------------------------------------------------
+# PAT PORT RANGE VALIDATION TESTS
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "port_start, port_end",
+    [
+        (0, 40000),
+        (-1, 40000),
+        (40000, 65536),
+        (40000, 70000),
+    ],
+)
+def test_invalid_pat_port_range_values(port_start, port_end):
+
+    with pytest.raises(ValueError):
+        NATEngine(
+            port_start=port_start,
+            port_end=port_end,
+        )
+
+
+@pytest.mark.parametrize(
+    "port_start, port_end",
+    [
+        (40000.5, 40001),
+        (40000, 40001.5),
+        ("40000", 40001),
+        (40000, "40001"),
+        (True, 40001),
+        (40000, False),
+    ],
+)
+def test_pat_port_range_requires_integers(port_start, port_end):
+
+    with pytest.raises(ValueError):
+        NATEngine(
+            port_start=port_start,
+            port_end=port_end,
+        )
+
+
+def test_pat_port_range_accepts_valid_boundaries():
+
+    nat = NATEngine(
+        port_start=1,
+        port_end=65535,
+    )
+
+    first = nat.pat_translate(
+        "192.168.1.10",
+        52341,
+        "TCP",
+    )
+
+    assert first.public_port == 1

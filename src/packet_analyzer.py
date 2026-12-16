@@ -13,30 +13,14 @@ class PacketAnalyzer:
         self.analyzed_packets = 0
 
     def analyze(self, packet):
-        """
-        Analyze a simulated packet.
-
-        Expected packet fields:
-            id
-            source
-            protocol
-            nat_type
-            private
-            public
-            status
-        """
-
+        """Analyze a simulated packet and return inspection details."""
         self.analyzed_packets += 1
 
-        private_endpoint = packet.get("private", "")
-        public_endpoint = packet.get("public", "")
-
         private_ip, private_port = self._split_endpoint(
-            private_endpoint
+            packet.get("private", "")
         )
-
         public_ip, public_port = self._split_endpoint(
-            public_endpoint
+            packet.get("public", "")
         )
 
         return {
@@ -53,74 +37,80 @@ class PacketAnalyzer:
             "diagnostic": self._generate_diagnostic(packet),
         }
 
-    def _split_endpoint(self, endpoint):
+    @staticmethod
+    def _split_endpoint(endpoint):
         """Split an IP:port endpoint safely."""
-
         if not endpoint:
             return "", ""
 
         endpoint = str(endpoint).strip()
-
         if ":" not in endpoint:
             return endpoint, ""
 
-        ip, port = endpoint.rsplit(":", 1)
+        return tuple(endpoint.rsplit(":", 1))
 
-        return ip, port
+    @staticmethod
+    def _was_translated(packet):
+        """A public endpoint is recorded only after NAT translation."""
+        return bool(str(packet.get("public", "")).strip())
 
     def _get_translation_status(self, packet):
-        """Determine whether the packet was translated."""
-
-        status = str(
-            packet.get("status", "")
-        ).upper()
+        """Distinguish translation outcome from final delivery outcome."""
+        status = str(packet.get("status", "")).upper()
 
         if status == "TRANSLATED":
             return "NAT translation successful"
 
         if status in {"DROPPED", "FAILED"}:
+            if self._was_translated(packet):
+                return (
+                    "NAT translation successful; "
+                    "packet dropped after translation"
+                )
             return "NAT translation failed"
 
         return "No translation information"
 
     def _generate_diagnostic(self, packet):
         """Generate a human-readable packet diagnostic."""
-
-        status = str(
-            packet.get("status", "")
-        ).upper()
-
-        protocol = str(
-            packet.get("protocol", "")
-        ).upper()
-
-        nat_type = str(
-            packet.get("nat_type", "")
-        ).upper()
+        status = str(packet.get("status", "")).upper()
+        protocol = str(packet.get("protocol", "")).upper()
+        nat_type = str(packet.get("nat_type", "NAT"))
 
         if status == "TRANSLATED":
-            if nat_type == "PAT":
+            if nat_type.upper() == "PAT":
                 return (
                     f"{protocol} packet successfully translated "
-                    "using Port Address Translation."
+                    "using Port Address Translation and delivered."
                 )
-
             return (
                 f"{protocol} packet successfully translated "
-                f"using {packet.get('nat_type', 'NAT')}."
+                f"using {nat_type} and delivered."
             )
 
         if status in {"DROPPED", "FAILED"}:
-            return (
-                f"{protocol} packet was not successfully "
-                "translated."
-            )
+            if self._was_translated(packet):
+                fault = packet.get("fault_type", "Network Failure")
+                reason = packet.get("drop_reason", "")
+                message = (
+                    f"{protocol} packet was successfully translated "
+                    f"using {nat_type}, but was dropped afterward due to {fault}."
+                )
+                if reason:
+                    message += f" Reason: {reason}"
+                return message
+
+            fault = packet.get("fault_type")
+            reason = packet.get("drop_reason", "")
+            message = f"{protocol} packet was not successfully translated."
+            if fault:
+                message += f" Fault: {fault}."
+            if reason:
+                message += f" Reason: {reason}"
+            return message
 
         return "Packet requires further inspection."
 
     def get_summary(self):
         """Return analyzer statistics."""
-
-        return {
-            "analyzed_packets": self.analyzed_packets
-        }
+        return {"analyzed_packets": self.analyzed_packets}

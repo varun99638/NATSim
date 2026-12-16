@@ -264,3 +264,15 @@ def test_removing_pat_mapping_releases_capacity():
 
     assert usage["active_mappings"] == 1
     assert usage["available"] == 1
+
+@pytest.mark.parametrize("invalid_limit", [0, -1, True, False, 1.5, "2"])
+def test_invalid_pat_port_limit_is_rejected(invalid_limit):
+    with pytest.raises(ValueError):
+        NATEngine(pat_port_limit=invalid_limit)
+
+
+@pytest.mark.parametrize("invalid_port", [True, False, 52341.5, "52341"])
+def test_invalid_private_port_type_is_rejected(invalid_port):
+    nat = NATEngine()
+    with pytest.raises(ValueError, match="Private port must be an integer"):
+        nat.pat_translate("192.168.1.10", invalid_port, "TCP")
